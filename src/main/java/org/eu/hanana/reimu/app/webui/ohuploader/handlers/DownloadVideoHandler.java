@@ -357,10 +357,13 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
                     .uri(URI.create(vurl))
                     .method("GET", HttpRequest.BodyPublishers.noBody())
                     .header("referer","https://www.bilibili.com/")
-                    .header("origin","https://www.bilibili.com")
+                    .header("origin","https://www.bilibili.com/")
                     .header("user-agent","Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
                     .build();
             HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            if(response.statusCode()!=200) {
+                throw new IllegalStateException("Http code"+response.statusCode());
+            }
             // 获取文件总大小（如果服务器支持）
             // 可能返回 -1，表示未知大小
             Thread listener=null;

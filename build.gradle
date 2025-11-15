@@ -42,7 +42,7 @@ dependencies {
     implementation 'io.projectreactor.netty:reactor-netty:1.2.2'
     implementation "org.eu.hanana.reimu.webui:webui:1.0.9"
     implementation "org.eu.hanana.reimu.hnn.neoloader:neoloader:1.1.2"
-    implementation "org.eu.hanana.reimu.hnnapp:app:1.0.1"
+    implementation "org.eu.hanana.reimu.hnnapp:app:1.0.6"
     compileOnly "org.eu.hanana.reimu.app.mod.webui:app_webui:1.0.3"
     testImplementation platform('org.junit:junit-bom:5.10.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
