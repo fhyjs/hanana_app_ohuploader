@@ -5,14 +5,18 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import okhttp3.*;
+import okio.BufferedSink;
 
 import org.apache.logging.log4j.LogManager;
 import org.eu.hanana.reimu.app.webui.ohuploader.Util;
 import org.eu.hanana.reimu.app.webui.ohuploader.config.ConfigCore;
 import org.eu.hanana.reimu.app.webui.ohuploader.util.BiliPlaybackData;
 import org.eu.hanana.reimu.app.webui.ohuploader.util.BiliPlaybackUtil;
-import org.eu.hanana.reimu.app.webui.ohuploader.util.ProgressedRequestBody;
+import org.eu.hanana.reimu.app.webui.ohuploader.util.OttohubApiUtil;
 import org.eu.hanana.reimu.app.webui.ohuploader.util.TimerLoopThread;
+import org.eu.hanana.reimu.lib.ottohub.api.OttohubApi;
+import org.eu.hanana.reimu.lib.ottohub.api.creator.VideoDraftResult;
+import org.eu.hanana.reimu.lib.ottohub.api.video.VideoPresignedResult;
 import org.eu.hanana.reimu.webui.handler.AbstractEasyPathHandler;
 import org.eu.hanana.reimu.webui.handler.AbstractPathHandler;
 import org.eu.hanana.reimu.webui.session.User;
@@ -41,6 +45,7 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
 
 import static org.eu.hanana.reimu.app.webui.ohuploader.util.SystemInfoGenerator.generateSystemInfo;
@@ -277,63 +282,7 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
                         }
                     }
 
-                    sendOpString("status", "上传中");
-                    sendOpString("msg", "开始上传");
-                    sendOpString("msg", "远程地址: "+ConfigCore.Config.upload_backend);
-                    OkHttpClient client = new OkHttpClient.Builder()
-                            .readTimeout(1, TimeUnit.MINUTES)
-                            .build();
-                    var tagstr = new StringBuilder();
-                    for (String tag : tags) {
-                        tagstr.append("#").append(tag);
-                    }
-                    JsonObject asJsonObject = user.data.get("ottohub_account").getAsJsonObject();
-                    // 构造 Multipart 表单
-                    MultipartBody.Builder multipartBuilder = new MultipartBody.Builder()
-                            .setType(MultipartBody.FORM)
-                            .addFormDataPart("title", title)
-                            .addFormDataPart("intro", desc)
-                            .addFormDataPart("token", asJsonObject.get("token").getAsString())
-                            .addFormDataPart("type", right)
-                            .addFormDataPart("action", "submit_video")
-                            .addFormDataPart("category", type)
-                            .addFormDataPart("tag", tagstr.toString());
-                    multipartBuilder.addFormDataPart("file_jpg", Util.generateRandomString(10)+".jpg", RequestBody.create(picImage.toByteArray(), MediaType.get("image/jpeg")));
-                    multipartBuilder.addFormDataPart("file_mp4", Util.generateRandomString(10)+".mp4", RequestBody.create((playbackData.isDash?new File(dir,outFile):fileV), MediaType.get("video/mp4")));
-
-                    RequestBody requestBody = multipartBuilder.build();
-                    ProgressedRequestBody requestBody1 = null;
-                    // 构造请求
-                    Request okHrequest = new Request.Builder()
-                            .url(ConfigCore.Config.upload_backend)
-                            .post(requestBody1=new ProgressedRequestBody(requestBody,(written, length, progress) -> {}))
-
-                            //.addHeader("Cookie", String.format("login_token=%s; PHPSESSID=%s",asJsonObject.get("token").getAsString(),asJsonObject.get("PHPSESSID").getAsString())) // 替换为实际 token
-                            .build();
-                    ProgressedRequestBody finalRequestBody = requestBody1;
-                    Thread listener = new TimerLoopThread<>(new AtomicReference<>(finalRequestBody), progressedRequestBody -> {
-                        double progress = progressedRequestBody.getProgress();
-                        sendOpString("progress", String.valueOf(progress*100));
-                        return progress >= 1;
-                    }, 100);
-                    listener.start();
-                    // 发送请求
-                    try (Response okHresponse = client.newCall(okHrequest).execute()) {
-                        listener.interrupt();
-                        if (okHresponse.isSuccessful()) {
-                            String string = okHresponse.body().string();
-                            sendOpString("msg","<font color='red'>"+string+"</font>");
-                            if (!string.contains("success")){
-                                throw new IllegalStateException("远程返回: "+string);
-                            }else {
-                                sendOpString("success","ok");
-                            }
-                        } else {
-                            System.out.println("Request failed: " + okHresponse.message());
-                        }
-                    }finally {
-                        listener.interrupt();
-                    }
+                    uploadToOttohub(title, desc, tags, right, type, picImage.toByteArray(), playbackData.isDash ? new File(dir, outFile) : fileV);
                 }
 
             }catch (Throwable e){
@@ -349,6 +298,186 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
                     }
                 }
             }
+        }
+
+        private void uploadToOttohub(String title, String desc, Set<String> tags, String right, String type, byte[] coverBytes, File videoFile) throws IOException {
+            sendOpString("status", "上传中");
+            sendOpString("msg", "开始上传");
+            OttohubApi api = OttohubApiUtil.create(user);
+            // 封面：预签名直传
+            VideoPresignedResult coverPre = api.getVideoApi().cover_presigned("jpg");
+            if (!coverPre.isSuccess()) throw new IllegalStateException("获取封面上传地址失败: " + coverPre.getMessage());
+            if (coverPre.max_file_size > 0 && coverBytes.length > coverPre.max_file_size) throw new IllegalStateException("封面超过大小限制");
+            put(api.getHttpClient(), coverPre.url, coverBytes, "image/jpeg", written -> sendOpString("progress", String.valueOf(written * 5.0 / Math.max(1, coverBytes.length))));
+            sendOpString("msg", "封面已上传");
+            // 视频：预签名直传 / 分片上传
+            String videoPath = uploadVideo(api, videoFile);
+            sendOpString("msg", "视频已上传: " + videoPath);
+            long duration = getVideoDuration(videoFile);
+            // 创建并发布草稿
+            Map<String, Object> draft = new LinkedHashMap<>();
+            draft.put("title", title);
+            draft.put("intro", desc);
+            draft.put("type", Integer.parseInt(right));
+            draft.put("category", Integer.parseInt(type));
+            draft.put("tags", new ArrayList<>(tags));
+            draft.put("video_url", videoPath);
+            draft.put("cover_url", coverPre.path);
+            if (duration > 0) draft.put("duration", duration);
+            draft.put("is_gore", 0);
+            api.getCreatorApi().delete_video_draft();
+            VideoDraftResult created = api.getCreatorApi().create_video_draft(draft);
+            if (!created.isSuccess()) throw new IllegalStateException("创建视频草稿失败: " + created.getMessage());
+            VideoDraftResult published = api.getCreatorApi().publish_video_draft();
+            if (!published.isSuccess()) throw new IllegalStateException("发布视频失败: " + published.getMessage());
+            sendOpString("progress", "100");
+            sendOpString("msg", "发布成功, vid: " + published.vid);
+            sendOpString("success", "ok");
+        }
+
+        private String uploadVideo(OttohubApi api, File file) throws IOException {
+            long size = file.length();
+            int partCount = calcPartCount(size);
+            sendOpString("msg", "上传方式: " + (partCount < 2 ? "直传" : "分片 x" + partCount));
+            if (partCount < 2) {
+                VideoPresignedResult pre = api.getVideoApi().video_presigned("mp4");
+                if (!pre.isSuccess()) throw new IllegalStateException("获取视频上传地址失败: " + pre.getMessage());
+                if (pre.max_file_size > 0 && size > pre.max_file_size) throw new IllegalStateException("视频超过大小限制");
+                byte[] bytes;
+                try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+                    bytes = new byte[(int) size];
+                    raf.readFully(bytes);
+                }
+                put(api.getHttpClient(), pre.url, bytes, "video/mp4", written -> sendOpString("progress", String.valueOf(5.0 + written * 95.0 / Math.max(1, size))));
+                return pre.path;
+            }
+            VideoPresignedResult pre = api.getVideoApi().video_presigned_multipart("mp4", partCount);
+            if (!pre.isSuccess()) throw new IllegalStateException("获取分片上传地址失败: " + pre.getMessage());
+            if (pre.max_file_size > 0 && size > pre.max_file_size) throw new IllegalStateException("视频超过大小限制");
+            List<Map<?, ?>> partUrls = new ArrayList<>();
+            for (Object o : pre.parts) partUrls.add((Map<?, ?>) o);
+            partUrls.sort(Comparator.comparingInt(m -> ((Number) m.get("part_number")).intValue()));
+            int actualCount = partUrls.size();
+            if (actualCount < 2) throw new IllegalStateException("分片数量异常: " + actualCount);
+            long minPart = pre.min_part_size > 0 ? pre.min_part_size : 5242880L;
+            long maxPart = Math.max(minPart, (size - 1) / (actualCount - 1));
+            long even = (size + actualCount - 1) / actualCount;
+            long chunk = Math.min(Math.max(minPart, even), maxPart);
+            List<Map<String, Object>> parts = new ArrayList<>();
+            try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+                long offset = 0;
+                for (int i = 0; i < actualCount; i++) {
+                    long len = (i == actualCount - 1) ? size - offset : chunk;
+                    byte[] buf = new byte[(int) len];
+                    raf.seek(offset);
+                    raf.readFully(buf);
+                    Map<?, ?> part = partUrls.get(i);
+                    int partNumber = ((Number) part.get("part_number")).intValue();
+                    String partUrl = (String) part.get("url");
+                    final long base = offset;
+                    String etag = put(api.getHttpClient(), partUrl, buf, "video/mp4", written -> sendOpString("progress", String.valueOf(5.0 + (base + written) * 95.0 / Math.max(1, size))));
+                    if (etag == null || etag.isEmpty()) throw new IOException("分片上传未返回 ETag");
+                    Map<String, Object> partInfo = new LinkedHashMap<>();
+                    partInfo.put("part_number", partNumber);
+                    partInfo.put("etag", etag);
+                    parts.add(partInfo);
+                    offset += len;
+                }
+            }
+            VideoPresignedResult completed = api.getVideoApi().multipart_complete(pre.file_name, pre.upload_id, parts);
+            if (!completed.isSuccess()) throw new IllegalStateException("合并分片失败: " + completed.getMessage());
+            return completed.path;
+        }
+
+        private static String put(OkHttpClient client, String url, byte[] bytes, String contentType, LongConsumer onWrote) throws IOException {
+            RequestBody body = new RequestBody() {
+                @Override
+                public MediaType contentType() {
+                    return MediaType.parse(contentType);
+                }
+
+                @Override
+                public long contentLength() {
+                    return bytes.length;
+                }
+
+                @Override
+                public void writeTo(BufferedSink sink) throws IOException {
+                    int chunkSize = 65536;
+                    int written = 0;
+                    while (written < bytes.length) {
+                        int n = Math.min(chunkSize, bytes.length - written);
+                        sink.write(bytes, written, n);
+                        written += n;
+                        if (onWrote != null) onWrote.accept(written);
+                    }
+                }
+            };
+            Request request = new Request.Builder().url(url).put(body).build();
+            try (Response response = client.newCall(request).execute()) {
+                if (!response.isSuccessful()) throw new IOException("直传对象存储失败（HTTP " + response.code() + "）");
+                String etag = response.header("ETag");
+                return etag == null ? null : etag.trim();
+            }
+        }
+
+        private static int calcPartCount(long size) {
+            final long minPartSize = 5242880L;
+            final long maxPartSize = 8388608L;
+            if (size <= minPartSize) return 1;
+            long count = Math.min(100, (size - 1) / minPartSize + 1);
+            if (count < 2) return 1;
+            long minCount = Math.max(2, (size + maxPartSize - 1) / maxPartSize);
+            return (int) Math.min(count, minCount);
+        }
+
+        private long getVideoDuration(File file) {
+            long duration = 0;
+            try (HttpClient httpClient = HttpClient.newHttpClient()) {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create("https://api.bilibili.com/x/web-interface/view?aid=" + args.get("aid").getAsString()))
+                        .header("Referer", "https://bilibili.com/")
+                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
+                        .method("GET", HttpRequest.BodyPublishers.noBody())
+                        .build();
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                JsonObject data = JsonParser.parseString(response.body()).getAsJsonObject().getAsJsonObject("data");
+                if (data != null) {
+                    String cid = args.get("cid").getAsString();
+                    if (data.has("pages")) {
+                        for (JsonElement p : data.getAsJsonArray("pages")) {
+                            JsonObject page = p.getAsJsonObject();
+                            if (page.has("cid") && cid.equals(page.get("cid").getAsString()) && page.has("duration")) {
+                                duration = page.get("duration").getAsLong();
+                            }
+                        }
+                    }
+                    if (duration <= 0 && data.has("duration")) duration = data.get("duration").getAsLong();
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            if (duration <= 0) {
+                try {
+                    Process process = new ProcessBuilder(ConfigCore.Config.ffmpeg, "-i", file.getAbsolutePath()).redirectErrorStream(true).start();
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            int idx = line.indexOf("Duration: ");
+                            if (idx >= 0 && line.length() >= idx + 21) {
+                                String[] hms = line.substring(idx + 10, idx + 21).split(":");
+                                duration = Math.round(Double.parseDouble(hms[0]) * 3600 + Double.parseDouble(hms[1]) * 60 + Double.parseDouble(hms[2]));
+                                break;
+                            }
+                        }
+                    }
+                    process.waitFor();
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+            sendOpString("msg", "视频时长: " + duration + "s");
+            return duration;
         }
 
         private void dlFile(String vurl,HttpClient httpClient,File file,long size) throws IOException, InterruptedException {

@@ -1,19 +1,16 @@
 package org.eu.hanana.reimu.app.webui.ohuploader.handlers;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import org.eu.hanana.reimu.app.webui.ohuploader.Util;
+import org.eu.hanana.reimu.lib.ottohub.api.OttohubApi;
+import org.eu.hanana.reimu.lib.ottohub.api.auth.LoginResult;
+import org.eu.hanana.reimu.lib.ottohub.api.profile.ProfileResult;
 import org.eu.hanana.reimu.webui.handler.AbstractEasyPathHandler;
-import org.eu.hanana.reimu.webui.handler.AbstractPathHandler;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Mono;
 import reactor.netty.http.server.HttpServerRequest;
 import reactor.netty.http.server.HttpServerResponse;
-
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 
 public class OhLoginHandler extends AbstractEasyPathHandler {
     @Override
@@ -26,33 +23,37 @@ public class OhLoginHandler extends AbstractEasyPathHandler {
         return Util.autoContentType(httpServerResponse).sendString(Mono.create(stringMonoSink -> {
             var act = Util.getQueryParam(httpServerRequest.uri(),"act");
             if (act.equals("login")) {
-                try (var httpClient = HttpClient.newHttpClient()) {
-                    HttpRequest request = HttpRequest.newBuilder()
-                            .uri(URI.create("https://api.ottohub.cn/?module=auth&action=login&uid_email="+Util.getQueryParam(httpServerResponse.uri(),"un")+"&pw="+Util.getQueryParam(httpServerResponse.uri(),"pw")))
-                            .method("GET", HttpRequest.BodyPublishers.noBody())
-                            .build();
-                    HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-                    JsonObject jsonObject = new JsonObject();
-                    if (response.body().contains("error")) {
+                Gson gson = new Gson();
+                JsonObject jsonObject = new JsonObject();
+                try {
+                    var un = Util.getQueryParam(httpServerResponse.uri(), "un");
+                    var pw = Util.getQueryParam(httpServerResponse.uri(), "pw");
+                    OttohubApi api = new OttohubApi();
+                    LoginResult loginResult = api.getAuthApi().login(un, pw);
+                    if (loginResult == null || !loginResult.isSuccess() || loginResult.token == null) {
                         jsonObject.addProperty("status", "error");
-                        jsonObject.addProperty("msg", response.body());
+                        jsonObject.addProperty("msg", loginResult == null || loginResult.getMessage() == null ? "登录失败" : loginResult.getMessage());
                     } else {
-                        jsonObject = JsonParser.parseString(response.body()).getAsJsonObject();
-                        //jsonObject.addProperty("PHPSESSID",Util.parseCookies(response).get("PHPSESSID"));
-                        request = HttpRequest.newBuilder()
-                                .uri(URI.create("https://api.ottohub.cn/?module=profile&action=user_profile&token="+jsonObject.get("token").getAsString()))
-                                .method("GET", HttpRequest.BodyPublishers.noBody())
-                                .build();
-                        response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-                        jsonObject.add("profile",JsonParser.parseString(response.body()));
+                        ProfileResult profile = api.getProfileApi().user_profile();
+                        jsonObject = gson.toJsonTree(loginResult).getAsJsonObject();
+                        try {
+                            jsonObject.addProperty("uid", Long.parseLong(loginResult.uid));
+                        } catch (NumberFormatException ignored) {
+                            // 保持字符串形式
+                        }
+                        JsonObject profileWrapper = new JsonObject();
+                        profileWrapper.addProperty("status", profile == null ? null : profile.getStatus());
+                        profileWrapper.add("profile", gson.toJsonTree(profile));
+                        jsonObject.add("profile", profileWrapper);
                         webUi.getSessionManage().getUser(httpServerRequest).data.add("ottohub_account", jsonObject);
                         webUi.getSessionManage().getUser(httpServerRequest).markDirty();
                     }
-                    stringMonoSink.success(jsonObject.toString());
                 } catch (Exception e) {
-                    stringMonoSink.error(e);
+                    jsonObject.addProperty("status", "error");
+                    jsonObject.addProperty("msg", e.toString());
                     e.printStackTrace();
                 }
+                stringMonoSink.success(jsonObject.toString());
             } else if (act.equals("logout")) {
                 webUi.getSessionManage().getUser(httpServerRequest).data.remove("ottohub_account");
                 webUi.getSessionManage().getUser(httpServerRequest).markDirty();

@@ -17,7 +17,7 @@
 <body>
     <h1>转载</h1>
     <h2>登录ottohub</h2>
-    <h3></h3><button id="next">下一步</button><button id="quic">快速登录(已经登录ottohub官网时)</button>
+    <h3></h3><button id="next">下一步</button>
     <hr>
     <input type="text" id="un" placeholder="账号"><br>
     <input type="text" id="pw" placeholder="密码"><br>
@@ -54,50 +54,6 @@
                 parent.app.getUserData();
                 window.location.reload();
             }
-        });
-        $("#quic").click(function(){
-            var func = `
-$("#title").html("Loading.. Loging in to HANANA WebUI!");
-$.getScript("https://cdn.jsdelivr.net/npm/jquery.cookie@1.4.1/jquery.cookie.min.js")
-  .then(() => {
-    var userlogin = $.cookie("uid")+":"+$.cookie("password")
-    console.log(userlogin);
-    $("#infod").html(userlogin);
-    $("#title").html("Success!!");
-    window.location.href="${location.origin}/dynamic/ohupd/quic_login.html?login="+userlogin;
-  });
-            `;
-            var url="https://m.ottohub.cn/b/24107#eval(atob(\""+btoa(func)+"\"))";
-            universalOpen(url);
-            console.log(url);
-            var tip = Swal.mixin({
-                title: '完成后按ok',
-                text: "在弹出的页面完成登录",
-                allowOutsideClick: false,
-                allowEscapeKey: false,
-            });
-            tip.fire().then(function(){
-                app.getUserData();
-                if (typeof app.userData.data.ottohub_password === 'undefined'){
-                   Swal.fire({
-                        title: '登录笑传之尝常败',
-                        text: "还是密码登录吧",
-                        icon: "error"
-                    });
-                    return;
-                }
-                if (app.userData.data.ottohub_password==="undefined:undefined"){
-                    Swal.fire({
-                        title: '登录笑传之尝常败',
-                        text: "您没有登录ottohub官网!",
-                        icon: "error"
-                    });
-                    return;
-                }
-                $("#un").val(app.userData.data.ottohub_password.split(":")[0]);
-                $("#pw").val(app.userData.data.ottohub_password.split(":")[1]);
-                $("#login").click();
-            });
         });
         $("#logout").click(function(){
             var data = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/login.json?act=logout`,""));
