@@ -7,18 +7,19 @@
     <script src="../../webui/assets/sweetalert2.js"></script>
     <script src="../../webui/assets/app.js"></script>
     <script src="../../webui/assets/page.js"></script>
+    <script src="../assets/async_util.js"></script>
 </head>
 <body>
     <h1>转载</h1>
     <h2>视频信息</h2>
     <hr>
     标题:<span id="title">LOADING...</span><br>
-    av号:<span id="avid">LOADING...</span><br>
+    <span id="idlabel">av号</span>:<span id="avid">LOADING...</span><br>
     up主:<a target="_blank" id="up">LOADING...</a><br>
     <label for="desc">简介:</label><br><textarea rows="12" cols="70" disabled="disabled" id="desc">LOADING...</textarea><br>
     封面:<br><img id="pic" alt="pic" style="max-width: 700px; overflow-clip-margin: content-box; overflow: clip;"><br>
     <hr>
-    <h2>选择分集</h2>
+    <h2 id="partsTitle">选择分集</h2>
     <div id="parts"></div>
     <br>
     <button id="next">下一步</button>
@@ -27,21 +28,49 @@
             return new URLSearchParams(window.location.search).get(key);
         }
 
-        var data = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/vidinfo.json?type=${getQueryParam("type")}&vid=${getQueryParam("vid")}`,""));
-        $("#title").text(data.data.title);
-        $("#avid").text(data.data.aid);
-        $("#desc").val(data.data.desc);
-        $("#pic").attr("src",data.data.pic);
-        $("#up").attr("href","https://space.bilibili.com/"+data.data.owner.mid);
-        $("#up").text(data.data.owner.name);
-        $.each(data.data.pages, function(index,value) {
-            $("#parts").append(`
-                <label>
-                    <input type="radio" class="vpart" name="vpart" select value="${value.cid}"> ${value.part}
-                </label><br>
-            `);
-        });
+        (async function () {
+        var queryType = getQueryParam("type");
+        var vidParam = getQueryParam("vid");
+        var isNico = queryType === "sm";
+        var data = $.parseJSON(await ohupdRequest(
+            isNico
+                ? `../../../../data/ohupd/nicoinfo.json?vid=${encodeURIComponent(vidParam)}`
+                : `../../../../data/ohupd/vidinfo.json?type=${queryType}&vid=${encodeURIComponent(vidParam)}`,""));
+        var loadOK = data && data.code === 0 && data.data;
+        if (!loadOK) {
+            Swal.fire({
+                title: "ERROR",
+                text: (data && (data.msg || data.message)) || "获取视频信息失败",
+                icon: "error"
+            });
+            $("#title").text("获取失败");
+        } else {
+            $("#title").text(data.data.title);
+            $("#avid").text(data.data.aid);
+            $("#desc").val(data.data.desc);
+            $("#pic").attr("src",data.data.pic);
+            $("#up").text(data.data.owner.name);
+            if (isNico) {
+                $("#idlabel").text("sm号");
+                $("#partsTitle").hide();
+                $("#parts").hide();
+            } else {
+                $("#up").attr("href","https://space.bilibili.com/"+data.data.owner.mid);
+                $.each(data.data.pages, function(index,value) {
+                    $("#parts").append(`
+                        <label>
+                            <input type="radio" class="vpart" name="vpart" select value="${value.cid}"> ${value.part}
+                        </label><br>
+                    `);
+                });
+            }
+        }
         $("#next").click(function(){
+            if (!loadOK) return;
+            if (isNico) {
+                window.location.href = `3.html?type=sm&vid=${encodeURIComponent(vidParam)}`;
+                return;
+            }
             var selectedValue = $("input[name='vpart']:checked").val();
             console.log(selectedValue);
             if ( typeof selectedValue == "undefined"){
@@ -54,6 +83,7 @@
             }
             window.location.href=`3.html?cid=${selectedValue}&aid=${data.data.aid}`;
         });
+        })();
     </script>
 </body>
 </html>

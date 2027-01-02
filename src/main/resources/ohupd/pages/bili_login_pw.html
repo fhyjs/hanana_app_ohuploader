@@ -7,6 +7,7 @@
     <script src="../../webui/assets/sweetalert2.js"></script>
     <script src="../../webui/assets/app.js"></script>
     <script src="../../webui/assets/page.js"></script>
+    <script src="../assets/async_util.js"></script>
     <script src="../assets/bili_util.js"></script>
     <script src="../assets/gt.0.4.9.js"></script>
 </head>
@@ -37,10 +38,10 @@
         $("#data").html(jsonStr);
         $("#login_ui").show();
     }
-    function login(data){
+    async function login(data){
         var un = $("#username").val();
         var pw = $("#password").val();
-        var data = bili_get("https://passport.bilibili.com/x/passport-login/web/key","https://www.bilibili.com/");
+        var data = await bili_get("https://passport.bilibili.com/x/passport-login/web/key","https://www.bilibili.com/");
         var hash = data.body.data.hash;
         var key = data.body.data.key;
         check_error(data);
@@ -61,7 +62,7 @@
             challenge:userRead.challenge
         };
         let jsonStr = JSON.stringify(user);
-        var data = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/bili/pw_login.json`,jsonStr));
+        var data = $.parseJSON(await ohupdRequest(`../../../../data/ohupd/bili/pw_login.json`,jsonStr));
         data.body=$.parseJSON(data.body);
         check_error(data);
         if (data.body.data.status!=0){
@@ -74,16 +75,16 @@
         }
         doLogin(data);
     }
-    function doLogin(data){
+    async function doLogin(data){
         $("#msg_txt").html("登录保存中...");
-        synchronousPostRequest(`../../../../data/ohupd/bili/save_login.php`,getCookieValue(data.head,"SESSDATA"));
+        await ohupdRequest(`../../../../data/ohupd/bili/save_login.php`,getCookieValue(data.head,"SESSDATA"));
         check_error(data);
         parent.app.getUserData();
         window.location.href=getQueryParam("href");
     }
-    $(document).ready(function(){
+    $(document).ready(async function(){
         $("#login_ui").hide();
-        var data = bili_get("https://passport.bilibili.com/x/passport-login/captcha?source=main_web","https://www.bilibili.com/");
+        var data = await bili_get("https://passport.bilibili.com/x/passport-login/captcha?source=main_web","https://www.bilibili.com/");
         check_error(data);
         initGeetest({
             // 以下配置参数来自服务端 SDK

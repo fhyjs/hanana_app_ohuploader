@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>登录niconico</title>
+    <script src="../../webui/assets/jquery-3.7.1.min.js"></script>
+    <script src="../../webui/assets/sweetalert2.js"></script>
+    <script src="../../webui/assets/app.js"></script>
+    <script src="../../webui/assets/page.js"></script>
+    <script src="../assets/async_util.js"></script>
+</head>
+<body>
+    <h1>转载</h1>
+    <h2>登录niconico（user_session）</h2>
+    <hr/>
+    <p>niconico 新版登录要求人机验证（Turnstile），服务器端无法代填账号密码。请在浏览器里登录后把 user_session 粘贴过来：</p>
+    <ol>
+        <li><a href="https://account.nicovideo.jp/login" target="_blank" rel="noopener noreferrer">打开 niconico 登录页</a>，完成登录（含两步验证）。</li>
+        <li>在同一浏览器按 F12 打开开发者工具 → Application（应用）→ 左侧 Cookies → 点 <code>https://www.nicovideo.jp</code>。</li>
+        <li>找到名为 <code>user_session</code> 的一行，复制它的 Value（值，很长的一串）。</li>
+        <li>粘贴到下面点保存，系统会用 sm9 验证一次。</li>
+    </ol>
+    <hr/>
+    <textarea id="manual" rows="3" cols="70" placeholder="粘贴 user_session 的值"></textarea><br/>
+    <button id="save_manual">保存并验证</button>
+    <button id="logout">退出登录</button>
+    <hr/>
+    登录状态: <span id="status"></span>
+    <script>
+        function getQueryParam(key) {
+            return new URLSearchParams(window.location.search).get(key);
+        }
+        function refreshStatus() {
+            var sess = app.userData && app.userData.data ? app.userData.data.niconico_sess : undefined;
+            $("#status").text(sess ? "已登录" : "未登录");
+        }
+        function back() {
+            var href = getQueryParam("href");
+            if (href) {
+                window.location.href = href;
+            } else {
+                window.location.href = "3.html";
+            }
+        }
+        $("#logout").click(async function(){
+            await ohupdRequest(`../../../../data/ohupd/nico/save_login.php`, "");
+            parent.app.getUserData();
+            Swal.fire({title: "已退出", text: "niconico 登录状态已清除", icon: "success"}).then(function(){
+                window.location.reload();
+            });
+        });
+        $("#save_manual").click(async function(){
+            var v = $("#manual").val().trim();
+            if (v === "") {
+                Swal.fire({title: "ERROR", text: "user_session 不能为空", icon: "error"});
+                return;
+            }
+            $("#status").text("验证中...");
+            await ohupdRequest(`../../../../data/ohupd/nico/save_login.php`, v);
+            var data = $.parseJSON(await ohupdRequest(`../../../../data/ohupd/nicoinfo.json?vid=sm9`, ""));
+            if (data && data.code === 0) {
+                parent.app.getUserData();
+                Swal.fire({title: "成功", text: "niconico 登录已保存", icon: "success"}).then(function(){
+                    back();
+                });
+            } else {
+                Swal.fire({
+                    title: "验证失败",
+                    text: (data && data.msg) ? data.msg : "user_session 无效或已过期",
+                    icon: "error"
+                });
+                refreshStatus();
+            }
+        });
+        refreshStatus();
+    </script>
+</body>
+</html>

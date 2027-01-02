@@ -28,6 +28,7 @@ public class Main {
         var wui = event.getWebui();
         wui.handlers.add(new OhuJsMainHandler());
         wui.handlers.add(new GetVideoInfoHandler());
+        wui.handlers.add(new GetNicoInfoHandler());
         wui.handlers.add(new DownloadVideoHandler());
         wui.handlers.add(new OhLoginHandler());
         wui.handlers.add(new GetVideoTagsHandler());
@@ -39,5 +40,7 @@ public class Main {
         wui.handlers.add(new BiliProxyHandler());
         wui.handlers.add(new BiliSaveLoginHandler());
         wui.handlers.add(new BiliPasswordLoginHandler());
+        //nico
+        wui.handlers.add(new NicoSaveLoginHandler());
     }
 }

@@ -7,6 +7,7 @@
     <script src="../../webui/assets/sweetalert2.js"></script>
     <script src="../../webui/assets/app.js"></script>
     <script src="../../webui/assets/page.js"></script>
+    <script src="../assets/async_util.js"></script>
 </head>
 <body>
     <h1>转载</h1>
@@ -15,8 +16,8 @@
     <hr/>
     <div id="tableContainer"></div>
     <script>
-        $(document).ready(function(){
-            var dataArray = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/batch_status.json`,""));
+        $(document).ready(async function(){
+            var dataArray = $.parseJSON(await ohupdRequest(`../../../../data/ohupd/batch_status.json`,""));
             dataArray.forEach(item => {
                 // 主表格
                 const $mainTable = $("<table>").attr("border", "1").css({

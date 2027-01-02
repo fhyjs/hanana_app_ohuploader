@@ -5,6 +5,7 @@
     <script src="../../webui/assets/sweetalert2.js"></script>
     <script src="../../webui/assets/app.js"></script>
     <script src="../../webui/assets/page.js"></script>
+    <script src="../assets/async_util.js"></script>
     <meta charset="UTF-8">
     <title>Title</title>
     <style>
@@ -57,7 +58,7 @@
     <button onclick="javascript:doUpload();">提交并执行</button>
     <script>
         window.dbg_clear=false;
-        function doUpload(){
+        async function doUpload(){
             var $elems = $(".td_target");
             var targets = [];
             // 遍历这些元素
@@ -74,7 +75,7 @@
 
             // 转成 JSON 字符串
             const jsonStr = JSON.stringify(obj);
-            var data = $.parseJSON(synchronousPostRequest0(`../../../../data/ohupd/batch_create.json`,jsonStr));
+            var data = $.parseJSON(await ohupdRequest(`../../../../data/ohupd/batch_create.json`,jsonStr));
             if (data.status=="error"){
                 Swal.fire({
                     title: data.status,
@@ -91,8 +92,8 @@
                 });
             }
         }
-        $(document).ready(function(){
-            var cdata = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/system_config.json`,""));
+        $(document).ready(async function(){
+            var cdata = $.parseJSON(await ohupdRequest(`../../../../data/ohupd/system_config.json`,""));
             for (const key in cdata.video_catalogs) {
                 if (cdata.video_catalogs.hasOwnProperty(key)) { // 过滤掉原型链上的属性
                     let val = cdata.video_catalogs[key];
@@ -117,28 +118,6 @@
                 </tr>`);
             });
         });
-        function synchronousPostRequest0(url, data,type="application/x-www-form-urlencoded",method='POST') {
-            const xhr = new XMLHttpRequest();
-
-            // 设置为同步请求
-            xhr.open(method, url, false); // 第三个参数设为 false 表示同步请求
-
-            // 设置请求头
-            xhr.setRequestHeader("Content-Type", type);
-            if (method==="POST"){
-                // 发送请求并等待响应
-                xhr.send(data.toString()); // 将数据转换为 JSON 字符串
-            }
-
-            // 检查响应状态
-            if (xhr.status === 200) {
-                console.log("响应数据:", xhr.responseText);
-                return xhr.responseText; // 返回响应数据
-            } else {
-                console.error("请求失败，状态码:", xhr.status);
-                return xhr.responseText; // 返回响应数据
-            }
-        }
     </script>
 </body>
 </html>

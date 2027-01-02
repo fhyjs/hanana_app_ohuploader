@@ -7,6 +7,7 @@
     <script src="../../webui/assets/sweetalert2.js"></script>
     <script src="../../webui/assets/app.js"></script>
     <script src="../../webui/assets/page.js"></script>
+    <script src="../assets/async_util.js"></script>
 </head>
 <body>
     <h1>转载</h1>
@@ -51,30 +52,48 @@
             }
             return arr;
         }
+        (async function () {
+        var isNico = getQueryParam("type") === "sm";
+        var nicoVid = getQueryParam("vid");
         var cid = getQueryParam("cid");
         var qn = getQueryParam("qn");
         if(qn==null){
-            qn=127;
+            qn = isNico ? "best" : 127;
         }
-        var vdata = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/vidinfo.json?type=av&vid=${getQueryParam("aid")}`,""));
-        var tdata = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/vidtags.json?aid=${getQueryParam("aid")}`,""));
-        var udata = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/urlinfo.json?type=av&vid=${getQueryParam("aid")}&cid=${cid}&qn=${qn}`,""));
-        var cdata = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/system_config.json`,""));
+        var vdata = $.parseJSON(await ohupdRequest(isNico
+            ? `../../../../data/ohupd/nicoinfo.json?vid=${encodeURIComponent(nicoVid)}`
+            : `../../../../data/ohupd/vidinfo.json?type=av&vid=${getQueryParam("aid")}`,""));
+        if (!vdata || vdata.code !== 0 || !vdata.data) {
+            Swal.fire({
+                title: 'error',
+                text: (vdata && (vdata.msg || vdata.message)) || '获取视频信息失败',
+                icon: 'error'
+            });
+        }
+        var tdata = isNico ? null : $.parseJSON(await ohupdRequest(`../../../../data/ohupd/vidtags.json?aid=${getQueryParam("aid")}`,""));
+        var udata = isNico ? null : $.parseJSON(await ohupdRequest(`../../../../data/ohupd/urlinfo.json?type=av&vid=${getQueryParam("aid")}&cid=${cid}&qn=${qn}`,""));
+        var cdata = $.parseJSON(await ohupdRequest(`../../../../data/ohupd/system_config.json`,""));
         var pdata = null;
         var tags = [];
-        udata.data.accept_quality.forEach(function(v,i){
-            if(udata.sizes[v]!=-1){
-                $("#accept_quality").append(`<option value="${v}">${udata.data.accept_description[i]}(~${(udata.sizes[v]/1048576).toFixed(2) }MB)</option>`);
-            }
-        });
-        tdata.data.forEach(function(v,i){
-            tags[i]=v.tag_name;
-        });
-        vdata.data.pages.forEach(function(v,i){
-            if(v.cid==cid) {
-                pdata=v;
-            }
-        });
+        if (isNico && vdata && vdata.data) {
+            $("#accept_quality").append(`<option value="best">自动(最高)</option>`);
+            tags = ((vdata.data.nico && vdata.data.nico.tags) || []).slice(0, 10);
+            pdata = vdata.data.pages[0];
+        } else if (vdata && vdata.data) {
+            udata.data.accept_quality.forEach(function(v,i){
+                if(udata.sizes[v]!=-1){
+                    $("#accept_quality").append(`<option value="${v}">${udata.data.accept_description[i]}(~${(udata.sizes[v]/1048576).toFixed(2) }MB)</option>`);
+                }
+            });
+            tdata.data.forEach(function(v,i){
+                tags[i]=v.tag_name;
+            });
+            vdata.data.pages.forEach(function(v,i){
+                if(v.cid==cid) {
+                    pdata=v;
+                }
+            });
+        }
         for (const key in cdata.video_catalogs) {
             if (cdata.video_catalogs.hasOwnProperty(key)) { // 过滤掉原型链上的属性
                 let val = cdata.video_catalogs[key];
@@ -91,7 +110,9 @@
                 });
                 return;
             }
-            if(vdata.data.pages.length<=1){
+            if(isNico){
+                $("#title").val(vdata.data.title);
+            }else if(vdata.data.pages.length<=1){
                 $("#title").val(vdata.data.title);
             }else{
                 $("#title").val(pdata.part);
@@ -100,12 +121,21 @@
                 $("#title_length").html($("#title").val().length+"/"+cdata.title_length);
             });
             $("#title_length").html($("#title").val().length+"/"+cdata.title_length);
-            $("#desc").val(`转载bilbili: AV${vdata.data.aid}
+            if (isNico) {
+                $("#desc").val(`转载niconico: ${vdata.data.aid}
 up主: ${vdata.data.owner.name}
 转载工具(https://5160.hanana2.link:2053/static/cp/webui/index.html?act=ohupd)
 原视频简介:
 ${vdata.data.desc}
 `);
+            } else {
+                $("#desc").val(`转载bilbili: AV${vdata.data.aid}
+up主: ${vdata.data.owner.name}
+转载工具(https://5160.hanana2.link:2053/static/cp/webui/index.html?act=ohupd)
+原视频简介:
+${vdata.data.desc}
+`);
+            }
             $("#desc").on("input", function() {
                 $("#intro_length").html($("#desc").val().length+"/"+cdata.intro_length);
             });
@@ -139,6 +169,7 @@ ${vdata.data.desc}
             tags=removeAtIndex(tags,e.attr("tagid"));
             updateTags();
         };
+        window.removeTag = removeTag;
         function updateTags(){
             $("#tags").html("");
             tags.forEach(function(v,i){
@@ -197,6 +228,12 @@ ${vdata.data.desc}
                         tags: tags,
 
                     };
+                    if (isNico) {
+                        data1.platform = "niconico";
+                        data1.vid = nicoVid;
+                        data1.format = $("#accept_quality").val();
+                        data1.duration = vdata.data.duration;
+                    }
                     socket.send(JSON.stringify({op:"start",data:data1}));
                 }else if (data.op=='error'){
                     Swal.fire({
@@ -226,6 +263,7 @@ ${vdata.data.desc}
                 $("#back").show();
             };
         });
+        })();
     </script>
 </body>
 </html>

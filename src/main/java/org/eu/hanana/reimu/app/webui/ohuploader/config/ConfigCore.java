@@ -27,5 +27,8 @@ public class ConfigCore extends CfgCoreBase {
         public static int max_batch_count = 2;
         public static int max_batch_task_count = 5;
         public static int max_batch_global = 100;
+        public static String nico_ytdlp = "yt-dlp";
+        public static String nico_proxy = "";
+        public static String nico_cookies = "";
     }
 }

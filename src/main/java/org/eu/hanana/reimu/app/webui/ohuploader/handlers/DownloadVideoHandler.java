@@ -10,6 +10,7 @@ import okio.BufferedSink;
 import org.apache.logging.log4j.LogManager;
 import org.eu.hanana.reimu.app.webui.ohuploader.Util;
 import org.eu.hanana.reimu.app.webui.ohuploader.config.ConfigCore;
+import org.eu.hanana.reimu.app.webui.ohuploader.nicovideo.NicoDownloader;
 import org.eu.hanana.reimu.app.webui.ohuploader.util.BiliPlaybackData;
 import org.eu.hanana.reimu.app.webui.ohuploader.util.BiliPlaybackUtil;
 import org.eu.hanana.reimu.app.webui.ohuploader.util.OttohubApiUtil;
@@ -101,6 +102,13 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
         void sendClose();
     }
     public static class Runner implements Runnable{
+        private static final char[] PUNCTUATION_MARKS = new char[]{
+                '!', '"', '#', '$', '%', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/', ':', ';', '<', '=', '>', '?', '@', '[', '\\', ']', '^', '_', '`', '{', '|', '}', '~', '—',
+                '！', '“', '”', '＃', '￥', '％', '＆', '’', '（', '）', '＊', '＋', '，', '－', '．', '／', '：', '；', '＜', '＝', '＞', '？', '＠', '［', '＼', '］', '＾', '＿', '｀', '｛', '｜', '｝', '～',
+                '。', '，', '！', '；', '：', '（', '）', '［', '］', '｛', '｝', '⋯', '﹐', '﹑', '。', '、', '〃', '〝', '〞', '〟', '﹔', '﹕', '﹖', '﹗', '「', '」', '『', '』', '【', '】', '〝', '〞',
+                '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200A', '\u200B', '\u2028', '\u2029', '\u202F', '\u205F', '\u2060'
+        };
+
         private final OutCtrl outCtrl;
         private final User user;
         private JsonObject args = null;
@@ -139,6 +147,10 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
         public void run() {
             var tmpFiles = new ArrayList<File>();
             try {
+                if (isNico()) {
+                    runNico(tmpFiles);
+                    return;
+                }
                 sendOpString("status","准备中");
                 sendOpString("progress","99%");
                 sendOpString("msg","数据已接收");
@@ -157,12 +169,7 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
                 for (JsonElement jsonElement : args.get("tags").getAsJsonArray()) {
                     tags.add(jsonElement.getAsString());
                 }
-                var punctuationMarks = new char[]{
-                        '!', '"', '#', '$', '%', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/', ':', ';', '<', '=', '>', '?', '@', '[', '\\', ']', '^', '_', '`', '{', '|', '}', '~', '—',
-                        '！', '“', '”', '＃', '￥', '％', '＆', '’', '（', '）', '＊', '＋', '，', '－', '．', '／', '：', '；', '＜', '＝', '＞', '？', '＠', '［', '＼', '］', '＾', '＿', '｀', '｛', '｜', '｝', '～',
-                        '。', '，', '！', '；', '：', '（', '）', '［', '］', '｛', '｝', '⋯', '﹐', '﹑', '。', '、', '〃', '〝', '〞', '〟', '﹔', '﹕', '﹖', '﹗', '「', '」', '『', '』', '【', '】', '〝', '〞',
-                        '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200A', '\u200B', '\u2028', '\u2029', '\u202F', '\u205F', '\u2060'
-                };
+                var punctuationMarks = PUNCTUATION_MARKS;
                 if (tags.size()>10){
                     throw new IllegalArgumentException("标签数量限制笑传之超超标");
                 }
@@ -282,7 +289,8 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
                         }
                     }
 
-                    uploadToOttohub(title, desc, tags, right, type, picImage.toByteArray(), playbackData.isDash ? new File(dir, outFile) : fileV);
+                    var finalFile = playbackData.isDash ? new File(dir, outFile) : fileV;
+                    uploadToOttohub(title, desc, tags, right, type, picImage.toByteArray(), finalFile, getVideoDuration(finalFile));
                 }
 
             }catch (Throwable e){
@@ -300,7 +308,80 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
             }
         }
 
-        private void uploadToOttohub(String title, String desc, Set<String> tags, String right, String type, byte[] coverBytes, File videoFile) throws IOException {
+        private boolean isNico() {
+            return args != null && args.has("platform") && "niconico".equals(args.get("platform").getAsString());
+        }
+
+        private void runNico(List<File> tmpFiles) throws Exception {
+            sendOpString("status", "准备中");
+            sendOpString("progress", "99%");
+            sendOpString("msg", "数据已接收");
+            var vid = NicoDownloader.normalize(args.get("vid").getAsString());
+            var format = args.has("format") ? args.get("format").getAsString() : "best";
+            sendOpString("msg", "niconico: " + vid);
+            sendOpString("msg", "清晰度: " + format);
+            BufferedImage pic = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(args.get("pic").getAsString().split(",")[1])));
+            var title = args.get("title").getAsString();
+            var desc = args.get("desc").getAsString();
+            var tags = new HashSet<String>();
+            for (JsonElement jsonElement : args.get("tags").getAsJsonArray()) {
+                String tag = sanitizeTag(jsonElement.getAsString());
+                if (!tag.isEmpty()) tags.add(tag);
+            }
+            if (tags.size() > 10) {
+                throw new IllegalArgumentException("标签数量限制笑传之超超标");
+            }
+            for (String tag : tags) {
+                if (tag.length() > 20) throw new IllegalArgumentException("那我希望你的退役时间和你的标签一样长");
+            }
+            if (title.length() >= ConfigCore.Config.title_length) throw new IllegalArgumentException("标题太长了");
+            if (desc.length() >= ConfigCore.Config.intro_length) throw new IllegalArgumentException("简介太长了");
+            var picImage = new ByteArrayOutputStream();
+            ImageIO.write(pic, "jpg", picImage);
+            if (picImage.size() > 1048576) throw new IllegalArgumentException("封面过大");
+            sendOpString("msg", "封面(bytes): " + picImage.size());
+            if (!args.has("right")) throw new IllegalArgumentException("未选择版权");
+            var right = String.valueOf(args.get("right").getAsInt());
+            if (!args.has("type")) throw new IllegalArgumentException("未选择类型");
+            var type = String.valueOf(args.get("type").getAsInt());
+
+            sendOpString("status", "下载视频");
+            var dir = new File("tmp/ohupd");
+            if (!dir.exists()) dir.mkdirs();
+            var outFile = new File(dir, Util.generateRandomString(10) + ".mp4");
+            tmpFiles.add(outFile);
+            String userSession = "";
+            if (user != null && user.data.has("niconico_sess") && !user.data.get("niconico_sess").isJsonNull()) {
+                userSession = user.data.get("niconico_sess").getAsString();
+            }
+            NicoDownloader.download(vid, format, outFile, userSession, msg -> sendOpString("msg", msg),
+                    pct -> sendOpString("progress", String.valueOf(pct)));
+            long size = outFile.length();
+            sendOpString("msg", "下载完成,大小(bytes): " + size);
+            if (size > 104857600L * 2) throw new IllegalStateException("视频大于200MB,请降低清晰度或手动上传");
+            long duration = 0;
+            if (args.has("duration")) {
+                try {
+                    duration = args.get("duration").getAsLong();
+                } catch (Exception ignored) {
+                }
+            }
+            if (duration <= 0) duration = probeFileDuration(outFile);
+            uploadToOttohub(title, desc, tags, right, type, picImage.toByteArray(), outFile, duration);
+        }
+
+        private static String sanitizeTag(String raw) {
+            if (raw == null) return "";
+            String tag = raw.trim();
+            for (char c : PUNCTUATION_MARKS) {
+                tag = tag.replace(String.valueOf(c), "");
+            }
+            tag = tag.trim();
+            if (tag.length() > 20) tag = tag.substring(0, 20);
+            return tag;
+        }
+
+        private void uploadToOttohub(String title, String desc, Set<String> tags, String right, String type, byte[] coverBytes, File videoFile, long duration) throws IOException {
             sendOpString("status", "上传中");
             sendOpString("msg", "开始上传");
             OttohubApi api = OttohubApiUtil.create(user);
@@ -313,7 +394,6 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
             // 视频：预签名直传 / 分片上传
             String videoPath = uploadVideo(api, videoFile);
             sendOpString("msg", "视频已上传: " + videoPath);
-            long duration = getVideoDuration(videoFile);
             // 创建并发布草稿
             Map<String, Object> draft = new LinkedHashMap<>();
             draft.put("title", title);
@@ -389,7 +469,21 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
             return completed.path;
         }
 
+        private static volatile boolean useCurlUpload = false;
+
         private static String put(OkHttpClient client, String url, byte[] bytes, String contentType, LongConsumer onWrote) throws IOException {
+            if (!useCurlUpload) {
+                try {
+                    return putOkHttp(client, url, bytes, contentType, onWrote);
+                } catch (IOException e) {
+                    // 部分 JDK（如 GraalVM 25）在 R2 预签名域名上 TLS 握手会被重置，退回系统 curl
+                    useCurlUpload = true;
+                }
+            }
+            return putCurl(url, bytes, contentType, onWrote);
+        }
+
+        private static String putOkHttp(OkHttpClient client, String url, byte[] bytes, String contentType, LongConsumer onWrote) throws IOException {
             RequestBody body = new RequestBody() {
                 @Override
                 public MediaType contentType() {
@@ -421,6 +515,55 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
             }
         }
 
+        private static String putCurl(String url, byte[] bytes, String contentType, LongConsumer onWrote) throws IOException {
+            File dir = new File("tmp/ohupd");
+            if (!dir.exists()) dir.mkdirs();
+            File bodyFile = new File(dir, "up_" + Util.generateRandomString(10) + ".bin");
+            File headFile = new File(dir, "up_" + Util.generateRandomString(10) + ".hdr");
+            File respFile = new File(dir, "up_" + Util.generateRandomString(10) + ".resp");
+            try {
+                Files.write(bodyFile.toPath(), bytes);
+                Process process = new ProcessBuilder("curl", "-sS", "--max-time", "600",
+                        "-T", bodyFile.getAbsolutePath(),
+                        "-D", headFile.getAbsolutePath(),
+                        "-o", respFile.getAbsolutePath(),
+                        "-w", "%{http_code}",
+                        "-H", "Content-Type: " + contentType,
+                        url).redirectErrorStream(true).start();
+                String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+                int exit = process.waitFor();
+                if (exit != 0) throw new IOException("curl 上传失败: " + out);
+                String codeStr = out;
+                int idx = codeStr.lastIndexOf('\n');
+                if (idx >= 0) codeStr = codeStr.substring(idx + 1).trim();
+                int code;
+                try {
+                    code = Integer.parseInt(codeStr);
+                } catch (NumberFormatException e) {
+                    code = -1;
+                }
+                if (code < 200 || code >= 300) throw new IOException("上传到对象存储失败（HTTP " + codeStr + "）");
+                if (onWrote != null) onWrote.accept(bytes.length);
+                String etag = null;
+                if (headFile.exists()) {
+                    for (String line : Files.readAllLines(headFile.toPath(), StandardCharsets.UTF_8)) {
+                        if (line.toLowerCase().startsWith("etag:")) {
+                            etag = line.substring(5).trim();
+                            break;
+                        }
+                    }
+                }
+                return etag;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("curl 上传被中断", e);
+            } finally {
+                bodyFile.delete();
+                headFile.delete();
+                respFile.delete();
+            }
+        }
+
         private static int calcPartCount(long size) {
             final long minPartSize = 5242880L;
             final long maxPartSize = 8388608L;
@@ -433,50 +576,56 @@ public class DownloadVideoHandler extends AbstractEasyPathHandler {
 
         private long getVideoDuration(File file) {
             long duration = 0;
-            try (HttpClient httpClient = HttpClient.newHttpClient()) {
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create("https://api.bilibili.com/x/web-interface/view?aid=" + args.get("aid").getAsString()))
-                        .header("Referer", "https://bilibili.com/")
-                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
-                        .method("GET", HttpRequest.BodyPublishers.noBody())
-                        .build();
-                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-                JsonObject data = JsonParser.parseString(response.body()).getAsJsonObject().getAsJsonObject("data");
-                if (data != null) {
-                    String cid = args.get("cid").getAsString();
-                    if (data.has("pages")) {
-                        for (JsonElement p : data.getAsJsonArray("pages")) {
-                            JsonObject page = p.getAsJsonObject();
-                            if (page.has("cid") && cid.equals(page.get("cid").getAsString()) && page.has("duration")) {
-                                duration = page.get("duration").getAsLong();
+            if (!isNico()) {
+                try (HttpClient httpClient = HttpClient.newHttpClient()) {
+                    HttpRequest request = HttpRequest.newBuilder()
+                            .uri(URI.create("https://api.bilibili.com/x/web-interface/view?aid=" + args.get("aid").getAsString()))
+                            .header("Referer", "https://bilibili.com/")
+                            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
+                            .method("GET", HttpRequest.BodyPublishers.noBody())
+                            .build();
+                    HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                    JsonObject data = JsonParser.parseString(response.body()).getAsJsonObject().getAsJsonObject("data");
+                    if (data != null) {
+                        String cid = args.get("cid").getAsString();
+                        if (data.has("pages")) {
+                            for (JsonElement p : data.getAsJsonArray("pages")) {
+                                JsonObject page = p.getAsJsonObject();
+                                if (page.has("cid") && cid.equals(page.get("cid").getAsString()) && page.has("duration")) {
+                                    duration = page.get("duration").getAsLong();
+                                }
                             }
                         }
+                        if (duration <= 0 && data.has("duration")) duration = data.get("duration").getAsLong();
                     }
-                    if (duration <= 0 && data.has("duration")) duration = data.get("duration").getAsLong();
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-            if (duration <= 0) {
-                try {
-                    Process process = new ProcessBuilder(ConfigCore.Config.ffmpeg, "-i", file.getAbsolutePath()).redirectErrorStream(true).start();
-                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            int idx = line.indexOf("Duration: ");
-                            if (idx >= 0 && line.length() >= idx + 21) {
-                                String[] hms = line.substring(idx + 10, idx + 21).split(":");
-                                duration = Math.round(Double.parseDouble(hms[0]) * 3600 + Double.parseDouble(hms[1]) * 60 + Double.parseDouble(hms[2]));
-                                break;
-                            }
-                        }
-                    }
-                    process.waitFor();
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
             }
+            if (duration <= 0) duration = probeFileDuration(file);
             sendOpString("msg", "视频时长: " + duration + "s");
+            return duration;
+        }
+
+        private long probeFileDuration(File file) {
+            long duration = 0;
+            try {
+                Process process = new ProcessBuilder(ConfigCore.Config.ffmpeg, "-i", file.getAbsolutePath()).redirectErrorStream(true).start();
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        int idx = line.indexOf("Duration: ");
+                        if (idx >= 0 && line.length() >= idx + 21) {
+                            String[] hms = line.substring(idx + 10, idx + 21).split(":");
+                            duration = Math.round(Double.parseDouble(hms[0]) * 3600 + Double.parseDouble(hms[1]) * 60 + Double.parseDouble(hms[2]));
+                            break;
+                        }
+                    }
+                }
+                process.waitFor();
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
             return duration;
         }
 

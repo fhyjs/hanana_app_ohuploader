@@ -1,4 +1,4 @@
-function bili_get(url,referer){
+async function bili_get(url,referer){
     // 定义 JS 对象
     let user = {
         url :url,
@@ -7,7 +7,7 @@ function bili_get(url,referer){
 
     // 转换为 JSON 字符串
     let jsonStr = JSON.stringify(user);
-    var data=$.parseJSON(synchronousPostRequest(`../../../../data/ohupd/bili/get_proxy.json`,jsonStr));
+    var data=$.parseJSON(await ohupdRequest(`../../../../data/ohupd/bili/get_proxy.json`,jsonStr));
     data.body=$.parseJSON(data.body);
     return data;
 }

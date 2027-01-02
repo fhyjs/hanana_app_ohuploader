@@ -7,6 +7,7 @@
     <script src="../../webui/assets/sweetalert2.js"></script>
     <script src="../../webui/assets/app.js"></script>
     <script src="../../webui/assets/page.js"></script>
+    <script src="../assets/async_util.js"></script>
     <style>
         .circle {
             width: 4vh;
@@ -42,8 +43,8 @@
             $(".circle").attr("src",oa.avatar_url);
         }
 
-        $("#login").click(function(){
-            var data = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/login.json?act=login&un=${$("#un").val()}&pw=${$("#pw").val()}`,""));
+        $("#login").click(async function(){
+            var data = $.parseJSON(await ohupdRequest(`../../../../data/ohupd/login.json?act=login&un=${$("#un").val()}&pw=${$("#pw").val()}`,""));
             Swal.fire({
                 title: data.status,
                 text: data.msg,
@@ -55,8 +56,8 @@
                 window.location.reload();
             }
         });
-        $("#logout").click(function(){
-            var data = $.parseJSON(synchronousPostRequest(`../../../../data/ohupd/login.json?act=logout`,""));
+        $("#logout").click(async function(){
+            var data = $.parseJSON(await ohupdRequest(`../../../../data/ohupd/login.json?act=logout`,""));
             parent.app.getUserData();
             window.location.reload();
 
@@ -68,6 +69,10 @@
                     text: '还没登录',
                     icon: 'error'
                 });
+                return;
+            }
+            if(getQueryParam("type")=="sm"){
+                window.location.href=`4.html?type=sm&vid=${encodeURIComponent(getQueryParam("vid"))}`;
                 return;
             }
             if(getQueryParam("href")!=null){
@@ -104,8 +109,8 @@
     <hr>
     访问令牌: <span id="token_bili"></span><br>
     <script>
-        $("#logout_b").click(function(){
-            synchronousPostRequest(`../../../../data/ohupd/bili/save_login.php`,"");
+        $("#logout_b").click(async function(){
+            await ohupdRequest(`../../../../data/ohupd/bili/save_login.php`,"");
             parent.app.getUserData();
             window.location.reload();
 
@@ -122,6 +127,25 @@
                 $this.attr("href", href + separator + "href=" + encodeURIComponent(window.location.href));
             }
         });
+    </script>
+    <hr/>
+    <h2>登录NICONICO(下载高画质视频,不登录最高360p)</h2>
+    <h4><a id="login_nico" href="nico_login.html">点击登录</a><button id="logout_n">退出</button></h4>
+    <hr>
+    登录状态: <span id="token_nico"></span><br>
+    <script>
+        var nicoSess = app.userData.data.niconico_sess;
+        $("#token_nico").text((typeof nicoSess == 'undefined' || nicoSess == null || nicoSess == '') ? '未登录' : '已登录');
+        $("#logout_n").click(async function(){
+            await ohupdRequest(`../../../../data/ohupd/nico/save_login.php`,"");
+            parent.app.getUserData();
+            window.location.reload();
+        });
+        var nicoHref = $("#login_nico").attr("href") || "";
+        if (!nicoHref.includes("href=")) {
+            const nicoSep = nicoHref.includes("?") ? "&" : "?";
+            $("#login_nico").attr("href", nicoHref + nicoSep + "href=" + encodeURIComponent(window.location.href));
+        }
     </script>
 </body>
 </html>
